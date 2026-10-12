@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-0WRXQ06RF8"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-0WRXQ06RF8');
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How bird's-eye-view mapping works, and where it breaks – Farhad Javid</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f9f9f9; color: #333; }
+    header { background: #fff; border-bottom: 1px solid #eee; }
+    nav { max-width: 900px; margin: 0 auto; padding: 0.75rem 2rem; display: flex; gap: 1rem; }
+    nav a { color: #007acc; text-decoration: none; font-weight: 600; }
+    nav a:hover { text-decoration: underline; }
+    main { max-width: 900px; margin: 0 auto; padding: 2rem; background: #fff; }
+    h1 { margin-top: 0; }
+    .meta { color: #666; margin-bottom: 1rem; }
+    main p { line-height: 1.55; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav>
+      <a href="/">Home</a>
+      <a href="/projects/">Projects</a>
+      <a href="/notebook/">Notebook</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>How bird's-eye-view mapping works, and where it breaks</h1>
+    <div class="meta">October 2026 · <a href="https://github.com/fjavid/bev_mapping">github.com/fjavid/bev_mapping</a></div>
+
+    <p>I recently got curious to know how bird's-eye-view (BEV) mapping for perception in autonomous driving works: how six camera images around a vehicle become a top-down vectorized map of lane dividers, pedestrian crossings, and road boundaries. I studied this by running a pretrained <a href="https://github.com/hustvl/MapTR">MapTRv2</a> model on the nuScenes mini dataset, tracing tensor shapes through the full pipeline (lift-splat projection into a ground-plane grid, then a DETR-style decoder that refines 50 polylines over six layers), and then deliberately breaking it: twenty perturbations across calibration error, camera dropout, and image degradation, plus a temporal fusion experiment.</p>
+
+    <p>It was interesting to see how lopsided the failure modes are. A 10 cm error in camera height costs essentially nothing, while half a degree of rotation already hurts, because angular error projects onto the ground as range times its tangent. Dropping the rear camera is far worse than dropping the front one, simply because it has the widest field of view. And fusing predictions across frames never improved accuracy in any configuration I tried; it only trades accuracy for temporal stability. You can see the full write-ups and code in <a href="https://github.com/fjavid/bev_mapping">my bev_mapping repo</a>.</p>
+  </main>
+</body>
+</html>

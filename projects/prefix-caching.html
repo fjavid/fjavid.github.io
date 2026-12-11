@@ -44,7 +44,7 @@
 
     <div class="meta">February 2026 · Updated December 2026 · <a href="https://github.com/fjavid/prefix_caching">github.com/fjavid/prefix_caching</a></div>
 
-    <p>Prefix caching reuses computation for identical leading model tokens. I tested it with Llama-3.1-8B-Instruct, vLLM, and Natural Questions RAG data, using 2 GiB of KV memory for active requests and retained cache states. Model weights are outside that budget.</p>
+    <p>Prefix caching reuses computation for identical leading model tokens. I tested it with Llama-3.1-8B-Instruct, vLLM, and Natural Questions RAG data, initially using 2 GiB of KV memory for active requests and retained cache states. Model weights are outside that budget.</p>
 
     <p>First, I cached base prompts, then submitted changed questions with the same passages. Each group fit in memory. Across 1,485 query observations per setting, average time to first token (TTFT) fell from 51.8 to 49.1 ms with question first (5.3%), and from 53.2 to 27.7 ms with shared text first (48.0%). Reused prompt tokens increased from 9.3% to 96.3%.</p>
 
@@ -68,6 +68,26 @@
     </figure>
 
     <p>Cache-on improved throughput in every comparison, despite evictions in all 48 cache-on conditions. More changed questions did not consistently increase the benefit. These results use one basic-test repeat and one ordering seed per mixed pool; pool size and changed-question share vary together.</p>
+
+    <h2>How layout, memory, and concurrency interact</h2>
+
+    <p>I next tested 2, 4, 8, and 16 GiB of KV memory with 8, 16, 32, and 64 concurrent requests. Each run contained 1,024 requests. In successive batches, 20%, 50%, or 80% of requests reused passages from the previous batch with a changed question. Each batch finished before the next began.</p>
+
+    <p>Putting shared text first made repetition much more useful. At 8 GiB and concurrency 64, increasing repetition from 20% to 80% raised the cache-on throughput gain from 24% to 104%. Question-first prompts gained only about 7–9%. With shared text first and 80% repetition, caching also reduced p95 first-token delay by 75% and p95 answer latency by 33%.</p>
+
+    <figure>
+      <a href="/assets/prefix_caching_locality_layout_repetition.png" title="View full-resolution figure"><img src="/assets/prefix_caching_locality_layout_repetition.png" alt="Cache-on benefit for question-first and shared-text-first layouts as previous-batch repetition increases, at 8 GiB and concurrency 64" width="2412" height="1044" loading="lazy" /></a>
+      <figcaption class="caption">Figure 4. Both layouts at 8 GiB and concurrency 64. Repetition means reusing passages from the previous batch with a changed question. Each curve compares cache on against cache off with the other settings matched.</figcaption>
+    </figure>
+
+    <p>Memory mattered most at high concurrency. With shared text first, 80% repetition, and concurrency 64, throughput gains were 21%, 80%, 104%, and 103% at 2, 4, 8, and 16 GiB. Increasing memory beyond 8 GiB added little benefit in this case. Smaller concurrency levels reached their plateau earlier.</p>
+
+    <figure>
+      <a href="/assets/prefix_caching_locality_memory_concurrency.png" title="View full-resolution figure"><img src="/assets/prefix_caching_locality_memory_concurrency.png" alt="Cache-on benefit across 2, 4, 8, and 16 GiB memory budgets and concurrency limits 8, 16, 32, and 64, with shared text first and 80 percent repetition" width="2412" height="1044" loading="lazy" /></a>
+      <figcaption class="caption">Figure 5. All four memory budgets and concurrency levels, with shared text first and 80% repetition. Gains compare cache on against cache off at the same budget and concurrency.</figcaption>
+    </figure>
+
+    <p>These results use one request-order seed and include the initial cold batch.</p>
 
     <p>The practical layout is instructions → output format → retrieved passages → question, keeping the shared text before the changing question.</p>
   </main>

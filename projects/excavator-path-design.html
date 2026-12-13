@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-0WRXQ06RF8"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-0WRXQ06RF8');
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Excavator path design: can a learned soil model replace search in the simulator? – Farhad Javid</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f9f9f9; color: #333; }
+    header { background: #fff; border-bottom: 1px solid #eee; }
+    nav { max-width: 900px; margin: 0 auto; padding: 0.75rem 2rem; display: flex; gap: 1rem; }
+    nav a { color: #007acc; text-decoration: none; font-weight: 600; }
+    nav a:hover { text-decoration: underline; }
+    main { max-width: 900px; margin: 0 auto; padding: 2rem; background: #fff; }
+    h1 { margin-top: 0; }
+    main h2 { font-size: 1.15rem; margin-top: 1.75rem; margin-bottom: 0.5rem; }
+    .meta { color: #666; margin-bottom: 1rem; }
+    figure { margin: 1.25rem 0; }
+    img, video { max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+    .caption { color: #666; font-size: 0.95rem; margin-top: 0.4rem; }
+    main p { line-height: 1.55; }
+    main ul { line-height: 1.45; padding-left: 1.25rem; }
+    .table-wrap { overflow-x: auto; margin: 1rem 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
+    th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid #eee; }
+    th { color: #666; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav>
+      <a href="/">Home</a>
+      <a href="/projects/">Projects</a>
+      <a href="/notebook/">Notebook</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Excavator path design: can a learned soil model replace search in the simulator?</h1>
+
+    <div class="meta">December 2026 · <a href="https://github.com/fjavid/cnstrction_rob">github.com/fjavid/cnstrction_rob</a></div>
+
+    <h2>Why study learned models for excavator path design?</h2>
+
+    <p>An autonomous excavator has to dig a hole of a given shape and put the soil in a given place. Choosing the bucket's path for this in simulation is expensive. I simulate the soil as particles with the implicit material point method (MPM) in <a href="https://github.com/newton-physics/newton">NVIDIA Newton</a>. Simulating six candidate paths for one dig cycle takes about 13 times as long as the cycle itself on an A100 GPU.</p>
+
+    <p>There are two ways to choose a path. One is to search in the simulator directly, trying many candidate paths and keeping the best. The other is to train a small neural network on simulator runs, search that network with gradients in seconds, and check only its best few paths in the simulator. Newton <a href="https://newton-physics.github.io/newton/1.2.0/api/newton_solvers.html">lists</a> both its implicit MPM solver and the MuJoCo solver that moves the arm as not differentiable, so the network is the only source of gradients here.</p>
+
+    <p>This study asks whether the learned model can dig a specified hole with less total compute than direct search. The task is a round hole of fixed size, with its soil moved to a marked spoil zone in eight dig cycles. A dig cycle is one full bucket path, made of an approach, a cut, a curl, a swing, a dump and a return. I first measured what the simulator costs, then worked up from a bucket alone to the full task.</p>
+
+    <figure>
+      <video src="/assets/excavator_dig_cycle.mp4" poster="/assets/excavator_dig_cycle_poster.jpg" width="1280" height="720" autoplay muted loop playsinline controls></video>
+      <figcaption class="caption">Video 1. One dig cycle in Newton. The cyan line is the planned path of the bucket lip and the orange line is the path it actually followed.</figcaption>
+    </figure>
+
+    <h2>Simulation throughput</h2>
+
+    <p>Search speed depends on how many independent copies of the scene, called worlds, one GPU advances together. The design parameter is the world count, and the goal is the number of simulations finished per second of compute. I measured it for the three scenes used below.</p>
+
+    <p>Batching helped the two small scenes most. With 15,000 to 18,000 soil particles per world, the bucket scene peaked at 32 worlds, 10 times faster than one world at a time, and the arm scene peaked at 40 worlds, 12 times faster. Past the peak, throughput fell. For the arm it stayed 11 to 17% lower all the way to 256 worlds. The hole scene has 243,000 particles per world and gained only 2.8 times, flat from 8 worlds on.</p>
+
+    <figure>
+      <a href="/assets/excavator_throughput.png" title="View full-resolution figure"><img src="/assets/excavator_throughput.png" alt="Simulation throughput relative to one world, against the number of worlds, for the bucket, arm and hole scenes" width="1800" height="860" loading="lazy" /></a>
+      <figcaption class="caption">Figure 2. Simulations finished per second of compute, relative to one world, on one A100. Each point is the median of three runs.</figcaption>
+    </figure>
+
+    <p>Model size explains the gain. One small world cannot fill an A100, so many of them share it. Model size also rules out memory as the limit, since 40 arm worlds used 10% of the GPU's memory and 256 worlds used 46%.</p>
+
+    <p>Newton's soil solver explains the ceiling. At every time step it must find the internal forces that keep the soil from compressing and let it slide only where friction is exceeded. It does this by sweeping over the grid cells repeatedly, 50 times per time step here. The cells are colored like a checkerboard so that cells of one color update in parallel, and the colors run one after another. Newton caps the GPU threads for this sweep at about 6% of what an A100 can hold, and 32 arm worlds already reach the cap. Past it, each extra world queues more work in the same threads. From 40 to 48 worlds, the sweep's compute time rose 89% for 20% more worlds. Hardware counters were not available, so I cannot say what happens inside the sweep at that point.</p>
+
+    <h2>Prescribed bucket path</h2>
+
+    <p>A bucket follows a fixed path through a soil bed, with no arm and no forces fed back to it. The design parameters are cut depth, cutting angle and drag distance. The goal is to retain the most soil in the bucket, with small penalties for work and peak force.</p>
+
+    <p>Each method got 145 simulator runs, a generous budget for three parameters. The cross-entropy method (CEM) samples 16 candidate paths, keeps the best 4, resamples around them, and repeats for nine rounds. Finite differences estimate a gradient from pairs of slightly different simulator runs. The learned model is a small network trained on 128 runs, then searched with Adam from 16 starting points. Its training runs count toward its budget.</p>
+
+    <p>All three retained 2.7 to 2.9 times the soil of the unoptimized path, for 2.1 to 2.6 times the work. CEM gave the best trade-off, and on a finer grid the order reversed. The amount of soil retained also depends on the grid. A grid twice as coarse retained nothing, and a grid 1.5 times finer retained 1.9 times as much.</p>
+
+    <h2>Hydraulic arm, one scoop</h2>
+
+    <p>Next the bucket sits on a three-joint arm with pressure-limited hydraulics, and the soil pushes back on the joints. The design parameters are the 12 free coordinates of a B-spline bucket path. The goal trades soil retained against estimated pump energy. A path only counts if the arm tracks it within tolerance and no soil ends up inside the bucket walls.</p>
+
+    <p>Each search got 176 simulator runs, a thin budget for 12 parameters, and ran with three random seeds. On average, CEM and the learned model both retained 1.68 times the soil of the unoptimized path, for 1.12 and 1.17 times the energy. Finite differences reached 1.55 times. A hand-built path with five parameters retained 2.4 times the soil for 1.58 times the energy, and it beat all nine searches on the combined goal. Every optimized path I rechecked on a finer grid broke a constraint.</p>
+
+    <figure>
+      <a href="/assets/excavator_single_scoop.png" title="View full-resolution figure"><img src="/assets/excavator_single_scoop.png" alt="Soil retained and energy used by each search method, as multiples of the unoptimized scoop, for the bucket and arm studies" width="1800" height="819" loading="lazy" /></a>
+      <figcaption class="caption">Figure 3. Soil retained and energy used, as multiples of the unoptimized scoop. Energy is work on the soil for the bucket and estimated pump energy for the arm.</figcaption>
+    </figure>
+
+    <p>I had to discard the first version of this study. The rendered video showed soil creeping through the walls of a held bucket, which every numeric check had passed.</p>
+
+    <figure>
+      <video src="/assets/excavator_arm_scoop.mp4" poster="/assets/excavator_arm_scoop_poster.jpg" width="1440" height="540" muted loop playsinline controls preload="metadata"></video>
+      <figcaption class="caption">Video 4. The unoptimized path (left) and the learned model's best path (right) on the hydraulic arm.</figcaption>
+    </figure>
+
+    <h2>Digging a hole over repeated cycles</h2>
+
+    <p>The machine gains a swing joint. The bed grows to fit the hole, the spoil zone and the swing between them, and it is sampled more finely so that contact forces agree across numerical settings, for 243,000 particles in all. Each dig cycle is a fixed stroke shape with four design parameters, which are swing angle, cut position, cut length and cut depth. I chose this over the spline because the simple path won on the arm. Planners look two cycles ahead (8 numbers), execute one cycle, then replan from the measured soil.</p>
+
+    <p>Three percentages describe the result. They are the hole volume still to dig, the volume dug outside the hole, and the soil left outside the spoil zone as a share of the hole's soil. To pass, each must be 10% or less, along with limits on the shape of the bottom. Their sum is the total error.</p>
+
+    <p>I compared three planners on three scenes.</p>
+
+    <ul>
+      <li>A fixed heuristic reads the terrain and digs the far end of the hole first.</li>
+      <li>CEM in the simulator tries 18 two-cycle plans per decision.</li>
+      <li>The learned model is three small networks, each with two hidden layers of 256 units, trained on 356 simulated dig cycles that took 4.4 GPU hours to collect. Each predicts the soil height map after a cycle from the map before it and the cycle's parameters. They are searched by gradient, their disagreement penalizes uncertain plans, and the best 6 plans are checked in the simulator.</li>
+    </ul>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Planner</th><th>Hole left to dig</th><th>Dug outside the hole</th><th>Soil outside spoil zone</th><th>Total error</th><th>Compute time per episode</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Heuristic</td><td>8 to 11%</td><td>18 to 22%</td><td>65 to 69%</td><td>93 to 98</td><td>0.6 h</td></tr>
+          <tr><td>Learned model</td><td>22 to 42%</td><td>2 to 4%</td><td>50 to 71%</td><td>93 to 97</td><td>1.6 h</td></tr>
+          <tr><td>CEM in the simulator</td><td>15 to 17%</td><td>4 to 6%</td><td>59%</td><td>79 to 82</td><td>3.7 to 3.8 h</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>No planner finished the hole in any of the nine episodes. CEM in the simulator had the lowest total error on every scene, at almost seven times the heuristic's compute time. The learned model made each decision in a third of CEM's compute time, then stalled after two cycles and ended level with the heuristic.</p>
+
+    <figure>
+      <a href="/assets/excavator_hole_progress.png" title="View full-resolution figure"><img src="/assets/excavator_hole_progress.png" alt="Hole volume still to dig and soil left outside the spoil zone after each of eight dig cycles, for three planners on three scenes" width="1800" height="819" loading="lazy" /></a>
+      <figcaption class="caption">Figure 5. The hole after each dig cycle, one line per episode. The dashed lines are the 10% limits.</figcaption>
+    </figure>
+
+    <p>The stall has a measurable cause. On the first cycle the model's soil map error is a quarter of what you get by guessing that nothing moves. From the fifth cycle on it is no better than that guess. It picked the best plan of its own shortlist 5 times in 24, where chance gives 8.5. Its validation error was still falling as I added data, so more dig cycles would likely help. A larger network alone probably would not, with 254 cycles to train on.</p>
+
+    <p>The shared failure is mechanical, and a better planner cannot fix it. The bucket's thick bottom plate pushes soil ahead of its lip, and a single stroke leaves between a third and three fifths of the hole's soil on the rim. Every hole ends with a ridge on the machine side, half to two thirds as high as the hole is deep.</p>
+
+    <figure>
+      <video src="/assets/excavator_hole_episode.mp4" poster="/assets/excavator_hole_episode_poster.jpg" width="1280" height="720" muted playsinline controls preload="metadata"></video>
+      <figcaption class="caption">Video 6. A full eight-cycle episode planned by CEM in the simulator, at twice real speed. The green outline is the hole bottom, yellow is the allowed edge and violet is the spoil zone.</figcaption>
+    </figure>
+
+    <h2>What I take from it</h2>
+
+    <p>At this scale the answer is no. The learned model cut the compute per decision to a third and dug a worse hole than direct search. Hand-built baselines beat the optimizers on the arm and matched the learned model on the hole. A finer grid lowered every total error by 12 to 23 points, more than the gap between the heuristic and the learned model, so small differences between planners here are not findings.</p>
+
+    <p>The next step is a bucket or stroke that keeps soil off the rim, because no planner can pass with this one. After that I would collect more dig cycles, especially late in an episode, where the model now has no skill. The machine and soil use assumed miniature values, pump energy is an estimate, and nothing was compared with hardware.</p>
+  </main>
+</body>
+</html>
